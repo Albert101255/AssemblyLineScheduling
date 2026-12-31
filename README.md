@@ -14,14 +14,14 @@ PCB production orders arrive sequentially at an assembly workstation. Each order
 - Implement two independent queue data structures from first principles: **Circular Array Queue** (`ArrayQueue`) and **Singly Linked-List Queue** (`LinkedQueue`).
 - Guarantee identical scheduling behavior via a shared abstract interface (`IOrderQueue`).
 - Model realistic manufacturing scheduling metrics with consistent time units (integer minutes from shift start `08:00`, displayed as `HH:MM`).
-- Provide rigorous automated testing (46 test cases) and empirical benchmarking (`std::chrono`).
+- Provide rigorous automated testing (**54 test cases**) and empirical benchmarking (`std::chrono`, warm-up + median of repeated trials).
 
 ## 4. Functional Requirements
-1. Register orders with validation (unique ID, positive quantity & duration, valid `HH:MM` times, `deadline >= arrival`, chronological arrival enforcement).
-2. Process orders strictly in FIFO arrival order (with optional strict clock check preventing processing before arrival time).
-3. Calculate processing duration, start time, completion time, waiting time, and turnaround time.
-4. Cancel pending orders (first, middle, last, or single node) while preserving FIFO ordering.
-5. Estimate and display full completion schedule table.
+1. Register orders with validation (unique ID, positive quantity & duration, strict 24h `HH:MM` times `08:00–23:59`, `deadline >= arrival`, 64-bit overflow protection, and chronological arrival enforcement).
+2. Process orders strictly in FIFO arrival order, honoring the current simulation clock (`Start = max(arrival, max(currentTime, previousCompletion))`) with optional strict clock check preventing processing before arrival time.
+3. Calculate processing duration, start time, completion time, waiting time, and turnaround time using 64-bit safe integer arithmetic.
+4. Cancel pending orders (first, middle, last, single node, or across circular wraparound) while preserving FIFO ordering.
+5. **Estimate completion times** for pending orders (`estimatePendingSchedule()`) without modifying queue state or completed history.
 6. Flag `ON TIME` vs. `DELAYED` deadline status.
 7. Calculate scheduling statistics including workstation utilization (`Total Busy Time / Observation Window × 100%`).
 
@@ -44,7 +44,8 @@ AssemblyLineScheduling/
 ├── src/                 # Corresponding implementations + main.cpp
 ├── data/
 │   ├── orders.csv
-│   └── orders_malformed_test.csv
+│   ├── orders_malformed_test.csv
+│   └── orders_quotes_test.csv
 ├── tests/
 │   ├── test_runner.cpp
 │   └── test_cases.md
@@ -78,7 +79,11 @@ Compiler flags: `-std=c++17 -O2 -Wall -Wextra -Wpedantic -Wshadow -Iinclude`
 ```bash
 ./assembly_scheduler
 ```
-Choose `1` for Circular Array Queue (configurable capacity) or `2` for Singly Linked-List Queue, then use the interactive menu (options `1–14`).
+Choose `1` for Circular Array Queue (configurable capacity) or `2` for Singly Linked-List Queue, then use the interactive menu (options `1–15`), including:
+- **Option 3:** Peek Front Pending Order (FIFO) with `[ELIGIBLE NOW]` / `[WAITING]` indicator
+- **Option 4:** View Estimated Pending Schedule (non-mutating projection)
+- **Option 9:** View Completion Schedule (processed orders only)
+- **Option 12:** Import Orders from CSV (RFC-4180 escaped quotes `""` decoded, unmatched quotes & malformed rows rejected)
 
 ## 10. Sample Input (`data/orders.csv`)
 ```csv
@@ -102,13 +107,27 @@ ORD-003   Motor Driver PCB      8     08:25    08:50    24       09:14       25 
 ```bash
 make test
 ```
-Runs 46 automated assertions covering all 22+ required scenarios across both `ArrayQueue` and `LinkedQueue`. See [tests/test_cases.md](tests/test_cases.md) for the full table.
+Runs **54 automated assertions** covering all 22+ required scenarios across both `ArrayQueue` and `LinkedQueue` (including simulation-clock regression, pending schedule estimates, circular wraparound cancellation, strict 24h clock validation, 64-bit overflow rejection, and CSV quote parsing). See [tests/test_cases.md](tests/test_cases.md) for the full table.
 
 ## 13. Benchmark Instructions
 ```bash
-make benchmark   # Runs 1k, 5k, 10k, 50k orders -> reports/benchmark_results.csv
+make benchmark   # 1 warm-up + repeated trials (median) -> reports/benchmark_results.csv
 make plot        # Generates reports/performance_graph.png (requires matplotlib)
 ```
+Every `enqueue`, `cancelOrder`, and `dequeue` return value is verified during benchmarking. Latest median results (`GCC 15.2.0 -O2`, `Intel(R) Core(TM) i5-7200U @ 2.50GHz`, Linux):
+
+| N | Queue | Runs | Enqueue (ms) | Traverse (ms) | Cancel ≤200 (ms) | Dequeue (ms) | Total (ms) | Est. Structural Mem (B) |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | ArrayQueue | 5 | 0.052 | 0.010 | 4.037 | 0.021 | 4.122 | 144,048 |
+| 1,000 | LinkedQueue | 5 | 0.054 | 0.005 | 0.393 | 0.051 | 0.503 | 152,032 |
+| 5,000 | ArrayQueue | 5 | 0.263 | 0.056 | 23.875 | 0.126 | 24.521 | 720,048 |
+| 5,000 | LinkedQueue | 5 | 0.301 | 0.039 | 3.249 | 0.347 | 4.149 | 760,032 |
+| 10,000 | ArrayQueue | 5 | 0.657 | 0.113 | 52.609 | 0.296 | 53.653 | 1,440,048 |
+| 10,000 | LinkedQueue | 5 | 0.607 | 0.096 | 7.761 | 0.611 | 9.356 | 1,520,032 |
+| 50,000 | ArrayQueue | 3 | 3.541 | 0.917 | 383.659 | 1.819 | 390.760 | 7,200,048 |
+| 50,000 | LinkedQueue | 3 | 4.928 | 2.042 | 103.371 | 3.530 | 113.974 | 7,600,032 |
+
+> **Memory Note:** `Est. Structural Mem (B)` reports inline queue/node storage only (`sizeof(Queue) + capacity/count × slot/node size`). It excludes dynamically allocated `std::string` character buffers and allocator (`malloc`) metadata.
 
 ## 14. Time and Space Complexity
 | Operation | ArrayQueue (Circular) | LinkedQueue (Singly Linked) | Notes |
