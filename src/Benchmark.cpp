@@ -6,7 +6,10 @@
 #include <chrono>
 #include <fstream>
 #include <iomanip>
-#include <sstream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace assembly {
 
@@ -18,26 +21,40 @@ double elapsedMs(Clock::time_point start, Clock::time_point end) {
     return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
-BenchmarkMetrics measureQueue(IOrderQueue& queue,
-                              const std::vector<Order>& orders,
-                              const std::vector<std::string>& cancelIds) {
+double median(std::vector<double> vals) {
+    if (vals.empty()) return 0.0;
+    std::sort(vals.begin(), vals.end());
+    std::size_t mid = vals.size() / 2;
+    if (vals.size() % 2 == 1) {
+        return vals[mid];
+    }
+    return (vals[mid - 1] + vals[mid]) * 0.5;
+}
+
+BenchmarkMetrics runSingleTrial(IOrderQueue& queue,
+                                const std::vector<Order>& orders,
+                                const std::vector<std::string>& cancelIds) {
     BenchmarkMetrics m;
     m.datasetSize = orders.size();
     m.queueType = queue.implementationName();
     m.cancelledCount = cancelIds.size();
+    m.allOpsSucceeded = true;
 
     auto totalStart = Clock::now();
 
-    // 1. Enqueue all orders
+    // 1. Enqueue all orders and verify every return value
     auto t0 = Clock::now();
     for (const Order& o : orders) {
-        queue.enqueue(o);
+        if (!queue.enqueue(o)) {
+            m.allOpsSucceeded = false;
+            throw std::runtime_error("Benchmark enqueue failed unexpectedly for " + o.orderId);
+        }
     }
     auto t1 = Clock::now();
     m.enqueueMs = elapsedMs(t0, t1);
 
-    // Measure peak resident structure memory while queue is full
-    m.memoryBytes = queue.memoryUsageBytes();
+    // Measure estimated structural storage while queue is full
+    m.structuralMemoryBytes = queue.memoryUsageBytes();
 
     // 2. Traverse / Display scan (no console I/O so DS cost is measured cleanly)
     volatile long long checksum = 0;
@@ -49,26 +66,81 @@ BenchmarkMetrics measureQueue(IOrderQueue& queue,
     m.traverseMs = elapsedMs(t0, t1);
     (void)checksum;
 
-    // 3. Search & cancel identical subset of IDs (front, middle, rear spread)
+    // 3. Search & cancel identical subset of IDs and verify every cancellation succeeds
     Order temp;
     t0 = Clock::now();
     for (const std::string& id : cancelIds) {
-        queue.cancelOrder(id, temp);
+        if (!queue.cancelOrder(id, temp)) {
+            m.allOpsSucceeded = false;
+            throw std::runtime_error("Benchmark cancelOrder failed unexpectedly for " + id);
+        }
     }
     t1 = Clock::now();
     m.cancelSearchMs = elapsedMs(t0, t1);
 
-    // 4. Dequeue all remaining orders
+    // 4. Dequeue all remaining orders and verify count matches expected
+    std::size_t dequeued = 0;
     t0 = Clock::now();
     while (queue.dequeue(temp)) {
-        // simulate consuming order
+        ++dequeued;
     }
     t1 = Clock::now();
     m.dequeueMs = elapsedMs(t0, t1);
 
+    if (dequeued != orders.size() - cancelIds.size()) {
+        m.allOpsSucceeded = false;
+        throw std::runtime_error("Benchmark dequeue count mismatch.");
+    }
+
     auto totalEnd = Clock::now();
     m.totalMs = elapsedMs(totalStart, totalEnd);
     return m;
+}
+
+template <typename QueueMaker>
+BenchmarkMetrics measureWithWarmupAndMedian(QueueMaker makeQueue,
+                                            const std::vector<Order>& orders,
+                                            const std::vector<std::string>& cancelIds,
+                                            int trials) {
+    // Warm-up run (not recorded)
+    {
+        auto q = makeQueue();
+        (void)runSingleTrial(*q, orders, cancelIds);
+    }
+
+    std::vector<double> enqTimes, travTimes, cancelTimes, deqTimes, totalTimes;
+    enqTimes.reserve(static_cast<std::size_t>(trials));
+    travTimes.reserve(static_cast<std::size_t>(trials));
+    cancelTimes.reserve(static_cast<std::size_t>(trials));
+    deqTimes.reserve(static_cast<std::size_t>(trials));
+    totalTimes.reserve(static_cast<std::size_t>(trials));
+
+    BenchmarkMetrics last;
+    bool allOk = true;
+    for (int t = 0; t < trials; ++t) {
+        auto q = makeQueue();
+        last = runSingleTrial(*q, orders, cancelIds);
+        enqTimes.push_back(last.enqueueMs);
+        travTimes.push_back(last.traverseMs);
+        cancelTimes.push_back(last.cancelSearchMs);
+        deqTimes.push_back(last.dequeueMs);
+        totalTimes.push_back(last.totalMs);
+        allOk = allOk && last.allOpsSucceeded;
+    }
+
+    BenchmarkMetrics result;
+    result.datasetSize = last.datasetSize;
+    result.queueType = last.queueType;
+    result.trials = trials;
+    result.enqueueMs = median(enqTimes);
+    result.traverseMs = median(travTimes);
+    result.cancelSearchMs = median(cancelTimes);
+    result.dequeueMs = median(deqTimes);
+    result.totalMs = median(totalTimes);
+    result.structuralMemoryBytes = last.structuralMemoryBytes;
+    result.cancelledCount = last.cancelledCount;
+    result.allOpsSucceeded = allOk;
+    return result;
 }
 
 std::vector<std::string> selectCancelIds(const std::vector<Order>& orders) {
@@ -76,7 +148,6 @@ std::vector<std::string> selectCancelIds(const std::vector<Order>& orders) {
     if (orders.empty()) return ids;
 
     // Cancel up to 200 evenly distributed orders across front, middle, and rear
-    // so both queues do identical O(n) search/removal work without taking minutes at 50k.
     std::size_t k = std::min<std::size_t>(200, orders.size() / 5);
     if (k == 0) k = 1;
     std::size_t step = orders.size() / k;
@@ -88,6 +159,30 @@ std::vector<std::string> selectCancelIds(const std::vector<Order>& orders) {
     return ids;
 }
 
+std::string compilerInfo() {
+#if defined(__clang__)
+    return std::string("Clang ") + __clang_version__;
+#elif defined(__GNUC__)
+    return std::string("GCC ") + __VERSION__;
+#else
+    return "Unknown compiler";
+#endif
+}
+
+std::string readFirstCpuModel() {
+    std::ifstream cpu("/proc/cpuinfo");
+    std::string line;
+    while (std::getline(cpu, line)) {
+        if (line.find("model name") != std::string::npos) {
+            std::size_t pos = line.find(':');
+            if (pos != std::string::npos && pos + 2 < line.size()) {
+                return line.substr(pos + 2);
+            }
+        }
+    }
+    return "Unknown CPU";
+}
+
 } // namespace
 
 std::vector<Order> Benchmark::generateOrders(std::size_t n) {
@@ -97,15 +192,15 @@ std::vector<Order> Benchmark::generateOrders(std::size_t n) {
         "Sensor Control PCB", "Power Supply Board",
         "Motor Driver PCB",   "IoT Gateway Board"
     };
-    int arrival = 0;
+    long long arrival = 0;
     for (std::size_t i = 0; i < n; ++i) {
         if (i % 3 == 0) arrival += 2;
         Order o;
         o.orderId = "BORD-" + std::to_string(i + 1);
         o.productName = products[i % 4];
-        o.quantity = 1 + static_cast<int>(i % 50);
+        o.quantity = 1 + static_cast<long long>(i % 50);
         o.arrivalTime = arrival;
-        o.processingTimePerUnit = 1 + static_cast<int>(i % 5);
+        o.processingTimePerUnit = 1 + static_cast<long long>(i % 5);
         o.deadline = arrival + o.quantity * o.processingTimePerUnit + 15;
         o.processingDuration = o.calculateDuration();
         orders.push_back(o);
@@ -120,12 +215,19 @@ std::vector<BenchmarkMetrics> Benchmark::runSuite(
     for (std::size_t n : sizes) {
         std::vector<Order> orders = generateOrders(n);
         std::vector<std::string> cancelIds = selectCancelIds(orders);
+        int trials = (n <= 10000) ? 5 : 3;
 
-        ArrayQueue arrayQueue(n);
-        LinkedQueue linkedQueue;
+        results.push_back(measureWithWarmupAndMedian(
+            [n]() -> std::unique_ptr<IOrderQueue> {
+                return std::make_unique<ArrayQueue>(n);
+            },
+            orders, cancelIds, trials));
 
-        results.push_back(measureQueue(arrayQueue, orders, cancelIds));
-        results.push_back(measureQueue(linkedQueue, orders, cancelIds));
+        results.push_back(measureWithWarmupAndMedian(
+            []() -> std::unique_ptr<IOrderQueue> {
+                return std::make_unique<LinkedQueue>();
+            },
+            orders, cancelIds, trials));
     }
 
     return results;
@@ -133,18 +235,22 @@ std::vector<BenchmarkMetrics> Benchmark::runSuite(
 
 void Benchmark::printReport(const std::vector<BenchmarkMetrics>& results,
                             std::ostream& os) {
-    os << "\n==================== Performance Benchmark Report ====================\n";
+    os << "\n==================== Performance Benchmark Report (Median) ====================\n";
+    os << "Compiler : " << compilerInfo() << " | Optimization: -O2 (C++17)\n";
+    os << "CPU      : " << readFirstCpuModel() << "\n";
+    os << "OS       : Linux\n";
     os << std::left
        << std::setw(8)  << "N"
-       << std::setw(14) << "Queue"
-       << std::setw(12) << "Enq(ms)"
-       << std::setw(12) << "Trav(ms)"
+       << std::setw(13) << "Queue"
+       << std::setw(7)  << "Runs"
+       << std::setw(11) << "Enq(ms)"
+       << std::setw(11) << "Trav(ms)"
        << std::setw(12) << "Cancel(ms)"
-       << std::setw(12) << "Deq(ms)"
-       << std::setw(12) << "Total(ms)"
-       << std::setw(14) << "Mem(bytes)"
+       << std::setw(11) << "Deq(ms)"
+       << std::setw(11) << "Total(ms)"
+       << std::setw(15) << "EstStructMem(B)"
        << "\n";
-    os << std::string(96, '-') << "\n";
+    os << std::string(99, '-') << "\n";
 
     os << std::fixed << std::setprecision(3);
     for (const BenchmarkMetrics& m : results) {
@@ -153,21 +259,23 @@ void Benchmark::printReport(const std::vector<BenchmarkMetrics>& results,
                                     : "LinkedQueue";
         os << std::left
            << std::setw(8)  << m.datasetSize
-           << std::setw(14) << shortName
-           << std::setw(12) << m.enqueueMs
-           << std::setw(12) << m.traverseMs
+           << std::setw(13) << shortName
+           << std::setw(7)  << m.trials
+           << std::setw(11) << m.enqueueMs
+           << std::setw(11) << m.traverseMs
            << std::setw(12) << m.cancelSearchMs
-           << std::setw(12) << m.dequeueMs
-           << std::setw(12) << m.totalMs
-           << std::setw(14) << m.memoryBytes
+           << std::setw(11) << m.dequeueMs
+           << std::setw(11) << m.totalMs
+           << std::setw(15) << m.structuralMemoryBytes
            << "\n";
     }
-    os << "======================================================================\n";
-    os << "Note: Each run cancels up to 200 evenly distributed orders across\n"
-       << "front, middle, and rear before dequeuing remaining elements.\n";
-    os << "Memory reports exact structural bytes (sizeof(Queue) + capacity/count\n"
-       << "slot/node size); actual heap overhead for malloc headers is higher\n"
-       << "for LinkedQueue due to one allocation per node.\n";
+    os << "================================================================================\n";
+    os << "Methodology: 1 warm-up pass + repeated trials (median reported). Every enqueue,\n"
+       << "cancelOrder, and dequeue return value is verified. Up to 200 evenly spaced IDs\n"
+       << "are cancelled before dequeuing remaining elements.\n";
+    os << "Memory note: EstStructMem(B) measures ONLY inline queue/node storage\n"
+       << "(sizeof(Queue) + capacity/count * slot/node size). It EXCLUDES dynamically\n"
+       << "allocated std::string character buffers and malloc heap metadata.\n";
 }
 
 bool Benchmark::saveCSV(const std::vector<BenchmarkMetrics>& results,
@@ -179,8 +287,8 @@ bool Benchmark::saveCSV(const std::vector<BenchmarkMetrics>& results,
         return false;
     }
 
-    file << "dataset_size,queue_type,enqueue_ms,traverse_ms,cancel_search_ms,"
-            "dequeue_ms,total_ms,memory_bytes,cancelled_count\n";
+    file << "dataset_size,queue_type,trials,enqueue_ms,traverse_ms,cancel_search_ms,"
+            "dequeue_ms,total_ms,estimated_structural_memory_bytes,cancelled_count\n";
     file << std::fixed << std::setprecision(4);
     for (const BenchmarkMetrics& m : results) {
         std::string shortName = (m.queueType.find("Array") != std::string::npos)
@@ -188,12 +296,13 @@ bool Benchmark::saveCSV(const std::vector<BenchmarkMetrics>& results,
                                     : "LinkedQueue";
         file << m.datasetSize << ','
              << shortName << ','
+             << m.trials << ','
              << m.enqueueMs << ','
              << m.traverseMs << ','
              << m.cancelSearchMs << ','
              << m.dequeueMs << ','
              << m.totalMs << ','
-             << m.memoryBytes << ','
+             << m.structuralMemoryBytes << ','
              << m.cancelledCount << '\n';
     }
     return true;

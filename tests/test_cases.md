@@ -2,7 +2,7 @@
 
 All tests were executed using the compiled C++17 automated test runner (`./test_runner` via `make test`) against **both** `ArrayQueue` (prefix `ARR`) and `LinkedQueue` (prefix `LNK`), plus structure-specific and CSV tests.
 
-**Final Summary:** `46 passed, 0 failed`
+**Final Summary:** `54 passed, 0 failed`
 
 | Test Case ID | Scenario | Input | Expected Result | Actual Result | Status |
 |---|---|---|---|---|---|
@@ -31,4 +31,10 @@ All tests were executed using the compiled C++17 automated test runner (`./test_
 | ARR-CLK / LNK-CLK | Strict clock arrival check | Order at `09:00`, clock at `08:00`, `allowClockAdvance=false` | Processing refused | Refused | PASS |
 | TC-EQ | Implementation equivalence | `data/orders.csv` (15 orders, cancel `ORD-004`) | Identical stats on `ArrayQueue` and `LinkedQueue` | Identical | PASS |
 | TC-CSV | Malformed CSV row validation | `data/orders_malformed_test.csv` (5 bad, 1 good) | 5 rows rejected, 1 valid row (`GOOD-001`) imported | Exact match | PASS |
+| TC-CSV-Q | CSV escaped quotes & unmatched quotes | `data/orders_quotes_test.csv` (`""`, unmatched `"`, trailing junk) | `""` decoded to `"`; 2 malformed rows rejected | Exact match | PASS |
+| TC20-CAN | Cancel after circular wraparound | `ArrayQueue(4)`: wrap `[C, D, E, F]`, cancel `D` | Remaining dequeue order is `[C, E, F]` | Exact match | PASS |
+| ARR-CLK2 / LNK-CLK2 | Simulation clock regression | Order arrives `09:00` (dur 30), clock at `10:00` | Schedules `10:00 -> 10:30` (`wait = 60`) | Exact match | PASS |
+| ARR-EST / LNK-EST | Estimated pending schedule | Pending `[A(0,20), B(10,30), C(20,15)]` | Projects `0->20, 20->50, 50->65`; queue untouched | Exact match | PASS |
+| TC-TIME | Strict 24h clock validation | `25:30`, `48:00`, `99:00`, `24:00`, `07:59`, `12:60` | All rejected; `08:00` and `23:59` accepted | Exact match | PASS |
+| TC-OVF | 64-bit arithmetic & overflow rejection | `100000*50000` (5B) & `LLONG_MAX/2 * 3` | 5B succeeds safely; overflow rejected without UB | Exact match | PASS |
 | TC-EXP | CSV completion report export | Export completed schedule to CSV | File created with header & row data | Succeeded | PASS |

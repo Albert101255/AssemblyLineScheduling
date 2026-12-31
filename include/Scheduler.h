@@ -17,11 +17,11 @@ struct SchedulingStats {
     std::size_t totalCompleted = 0;
     std::size_t totalPending = 0;
     std::size_t totalCancelled = 0;
-    int totalBusyTime = 0;
-    int totalIdleTime = 0;
-    int observationStart = 0;
-    int observationEnd = 0;
-    int observationWindow = 0;
+    long long totalBusyTime = 0;
+    long long totalIdleTime = 0;
+    long long observationStart = 0;
+    long long observationEnd = 0;
+    long long observationWindow = 0;
     double avgWaitingTime = 0.0;
     double avgTurnaroundTime = 0.0;
     std::size_t onTimeOrders = 0;
@@ -55,7 +55,9 @@ public:
     ProcessResult processNextOrder(bool allowClockAdvance = true);
     int processAllOrders();
 
-    // Module 4: Completion schedule
+    // Module 4: Completion schedule & pending estimates
+    std::vector<Order> estimatePendingSchedule() const;
+    void displayEstimatedSchedule(std::ostream& os) const;
     void displayCompletionSchedule(std::ostream& os) const;
     const std::vector<Order>& completedOrders() const;
     const std::vector<Order>& cancelledOrders() const;
@@ -68,21 +70,23 @@ public:
     void displayStatistics(std::ostream& os) const;
 
     // Clock & queue controls
-    int currentTime() const;
-    bool advanceClockTo(int minutesFromShift, std::string& message);
+    long long currentTime() const;
+    bool advanceClockTo(long long minutesFromShift, std::string& message);
     std::string queueTypeName() const;
     std::size_t queueMemoryBytes() const;
     void reset(std::unique_ptr<IOrderQueue> newQueue);
 
 private:
+    long long stationAvailableAt() const;
+
     std::unique_ptr<IOrderQueue> pendingQueue_;
     std::vector<Order> completedOrders_;
     std::vector<Order> cancelledOrders_;
     std::unordered_set<std::string> registeredIds_;
-    int currentTime_ = 0;          // Simulation clock (minutes from 08:00)
-    int lastCompletionTime_ = 0;   // When workstation becomes free
+    long long currentTime_ = 0;          // Simulation clock (minutes from 08:00)
+    long long lastCompletionTime_ = 0;   // When workstation becomes free from prior job
     bool hasCompletedOrder_ = false;
-    int lastEnqueuedArrival_ = -1; // For strict chronological arrival enforcement
+    long long lastEnqueuedArrival_ = -1; // For strict chronological arrival enforcement
 };
 
 } // namespace assembly

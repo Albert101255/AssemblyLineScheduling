@@ -1,16 +1,32 @@
 #include "Order.h"
 #include <cctype>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace assembly {
 
-int Order::calculateDuration() const {
-    return quantity * processingTimePerUnit;
+bool Order::calculateDurationSafe(long long& outDuration) const {
+    if (quantity <= 0 || processingTimePerUnit <= 0) {
+        return false;
+    }
+    constexpr long long kMax = std::numeric_limits<long long>::max();
+    if (quantity > kMax / processingTimePerUnit) {
+        return false;
+    }
+    outDuration = quantity * processingTimePerUnit;
+    return true;
 }
 
-bool Order::parseTimeHHMM(const std::string& hhmm, int& outMinutesFromShift) {
-    // Trim surrounding whitespace
+long long Order::calculateDuration() const {
+    long long dur = 0;
+    if (!calculateDurationSafe(dur)) {
+        return 0;
+    }
+    return dur;
+}
+
+bool Order::parseTimeHHMM(const std::string& hhmm, long long& outMinutesFromShift) {
     std::size_t start = hhmm.find_first_not_of(" \t\r\n");
     if (start == std::string::npos) {
         return false;
@@ -25,7 +41,7 @@ bool Order::parseTimeHHMM(const std::string& hhmm, int& outMinutesFromShift) {
 
     std::string hourStr = trimmed.substr(0, colonPos);
     std::string minStr = trimmed.substr(colonPos + 1);
-    if (minStr.size() != 2) {
+    if (minStr.size() != 2 || hourStr.size() > 2) {
         return false;
     }
 
@@ -45,11 +61,12 @@ bool Order::parseTimeHHMM(const std::string& hhmm, int& outMinutesFromShift) {
         return false;
     }
 
-    if (hours < 0 || mins < 0 || mins >= 60) {
+    // Strict 24-hour clock validation (00:00 through 23:59)
+    if (hours < 0 || hours > 23 || mins < 0 || mins >= 60) {
         return false;
     }
 
-    int totalMinutesFromMidnight = hours * 60 + mins;
+    long long totalMinutesFromMidnight = static_cast<long long>(hours) * 60 + mins;
     if (totalMinutesFromMidnight < SHIFT_START_MINUTES) {
         // Before 08:00 shift start
         return false;
@@ -59,13 +76,13 @@ bool Order::parseTimeHHMM(const std::string& hhmm, int& outMinutesFromShift) {
     return true;
 }
 
-std::string Order::formatTimeHHMM(int minutesFromShift) {
+std::string Order::formatTimeHHMM(long long minutesFromShift) {
     if (minutesFromShift < 0) {
         return "--:--";
     }
-    int total = SHIFT_START_MINUTES + minutesFromShift;
-    int hours = total / 60;
-    int mins = total % 60;
+    long long total = SHIFT_START_MINUTES + minutesFromShift;
+    long long hours = total / 60;
+    long long mins = total % 60;
 
     std::ostringstream oss;
     oss << std::setfill('0') << std::setw(2) << hours
@@ -108,6 +125,11 @@ bool Order::validate(std::string& errorMessage) const {
         errorMessage = "Processing time per unit must be a positive integer (minutes).";
         return false;
     }
+    long long dur = 0;
+    if (!calculateDurationSafe(dur)) {
+        errorMessage = "Processing duration overflows 64-bit integer range.";
+        return false;
+    }
     if (arrivalTime < 0) {
         errorMessage = "Arrival time cannot be earlier than shift start (08:00).";
         return false;
@@ -118,6 +140,11 @@ bool Order::validate(std::string& errorMessage) const {
     }
     if (deadline < arrivalTime) {
         errorMessage = "Deadline cannot be earlier than arrival time.";
+        return false;
+    }
+    constexpr long long kMax = std::numeric_limits<long long>::max();
+    if (arrivalTime > kMax - dur) {
+        errorMessage = "Completion time would overflow 64-bit integer range.";
         return false;
     }
     return true;

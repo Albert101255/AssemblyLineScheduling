@@ -23,24 +23,25 @@ enum class DeadlineStatus {
 struct Order {
     std::string orderId;
     std::string productName;
-    int quantity = 0;
-    int arrivalTime = 0;           // Integer minutes from shift start (08:00 = 0)
-    int processingTimePerUnit = 0; // Minutes per PCB unit
-    int deadline = 0;              // Integer minutes from shift start (08:00 = 0)
+    long long quantity = 0;
+    long long arrivalTime = 0;           // Integer minutes from shift start (08:00 = 0)
+    long long processingTimePerUnit = 0; // Minutes per PCB unit
+    long long deadline = 0;              // Integer minutes from shift start (08:00 = 0)
 
-    // Scheduling results (populated when processed)
-    int startTime = -1;
-    int processingDuration = 0;
-    int completionTime = -1;
-    int waitingTime = 0;
-    int turnaroundTime = 0;
+    // Scheduling results (populated when processed or estimated)
+    long long startTime = -1;
+    long long processingDuration = 0;
+    long long completionTime = -1;
+    long long waitingTime = 0;
+    long long turnaroundTime = 0;
     OrderStatus status = OrderStatus::PENDING;
     DeadlineStatus deadlineStatus = DeadlineStatus::UNSCHEDULED;
 
     // Helper functions
-    int calculateDuration() const;
-    static bool parseTimeHHMM(const std::string& hhmm, int& outMinutesFromShift);
-    static std::string formatTimeHHMM(int minutesFromShift);
+    bool calculateDurationSafe(long long& outDuration) const;
+    long long calculateDuration() const;
+    static bool parseTimeHHMM(const std::string& hhmm, long long& outMinutesFromShift);
+    static std::string formatTimeHHMM(long long minutesFromShift);
     static std::string statusToString(OrderStatus s);
     static std::string deadlineStatusToString(DeadlineStatus ds);
 

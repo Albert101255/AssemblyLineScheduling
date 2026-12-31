@@ -128,36 +128,39 @@ For an order arriving at `A`, quantity `Q`, per-unit time `P`, deadline `D`, and
 ---
 
 ## 7. Test Results
-The automated test harness (`tests/test_runner.cpp`) executed **46 assertions** across both implementations:
-- **Passed:** `46 / 46`
+The automated test harness (`tests/test_runner.cpp`) executed **54 assertions** across both implementations:
+- **Passed:** `54 / 54`
 - **Failed:** `0`
-- Verified categories: normal registration, single/multi-order processing, idle gaps, busy-station waiting, empty queue, invalid quantity/duration, duplicate IDs, cancellation (first/middle/last/single/nonexistent/completed), deadline met/missed, strict clock refusal, circular wraparound (`TC20`), capacity overflow (`TC19`), `ArrayQueue == LinkedQueue` equivalence on `data/orders.csv`, malformed CSV rejection (`5 bad, 1 valid`), CSV report export, and 5,000-order stress tests on both queues.
+- Verified categories: normal registration, single/multi-order processing, idle gaps, busy-station waiting, empty queue, invalid quantity/duration, duplicate IDs, cancellation (first/middle/last/single/nonexistent/completed), deadline met/missed, strict clock refusal, **simulation-clock advance regression (`10:00` with `09:00` arrival schedules at `10:00 -> 10:30`)**, **non-mutating estimated pending schedule**, circular wraparound (`TC20`) and **cancellation across wraparound (`TC20-CAN`)**, capacity overflow (`TC19`), **strict 24-hour clock validation (`25:30`, `48:00`, `99:00`, `24:00`)**, **64-bit duration math & overflow rejection (`TC-OVF`)**, `ArrayQueue == LinkedQueue` equivalence on `data/orders.csv`, malformed CSV rejection, **RFC-4180 escaped quote decoding & unmatched quote rejection (`TC-CSV-Q`)**, CSV report export, and 5,000-order stress tests on both queues.
 
 Full test log is recorded in `tests/test_cases.md`.
 
 ---
 
 ## 8. Empirical Performance Benchmark (ArrayQueue vs. LinkedQueue)
-Measured using `std::chrono::steady_clock` on the compiled `-O2` binary across identical deterministic datasets (`N = 1,000; 5,000; 10,000; 50,000`). Each run enqueues `N` orders, traverses all `N`, cancels up to 200 evenly distributed IDs across front/middle/rear, and dequeues all remaining orders.
+**Environment:** `GCC 15.2.0` (`-std=c++17 -O2`) | **CPU:** `Intel(R) Core(TM) i5-7200U @ 2.50GHz` | **OS:** Linux  
+**Methodology:** Measured using `std::chrono::steady_clock` with **1 warm-up pass** followed by repeated trials (**5 trials** for `N ≤ 10,000`, **3 trials** for `N = 50,000`), reporting the **median**. Every `enqueue`, `cancelOrder`, and `dequeue` return value is verified. Each trial enqueues `N` orders, traverses all `N`, cancels up to 200 evenly distributed IDs across front/middle/rear, and dequeues all remaining orders.
 
-| N | Queue | Enqueue (ms) | Traverse (ms) | Cancel ≤200 (ms) | Dequeue (ms) | Total (ms) | Structural Memory (bytes) |
-|---:|---|---:|---:|---:|---:|---:|---:|
-| 1,000 | ArrayQueue | 0.123 | 0.015 | 5.931 | 0.021 | 6.091 | 112,048 |
-| 1,000 | LinkedQueue | 0.142 | 0.006 | 0.478 | 0.051 | 0.677 | 120,032 |
-| 5,000 | ArrayQueue | 0.295 | 0.048 | 22.717 | 0.194 | 23.254 | 560,048 |
-| 5,000 | LinkedQueue | 1.161 | 0.324 | 5.546 | 0.289 | 7.322 | 600,032 |
-| 10,000 | ArrayQueue | 0.520 | 0.119 | 51.735 | 0.248 | 52.623 | 1,120,048 |
-| 10,000 | LinkedQueue | 1.138 | 0.113 | 8.883 | 0.706 | 10.841 | 1,200,032 |
-| 50,000 | ArrayQueue | 4.172 | 0.584 | 292.609 | 1.488 | 298.854 | 5,600,048 |
-| 50,000 | LinkedQueue | 7.398 | 0.758 | 66.666 | 3.367 | 78.190 | 6,000,032 |
+| N | Queue | Runs | Enqueue (ms) | Traverse (ms) | Cancel ≤200 (ms) | Dequeue (ms) | Total (ms) | Est. Structural Mem (B) |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | ArrayQueue | 5 | 0.052 | 0.010 | 4.037 | 0.021 | 4.122 | 144,048 |
+| 1,000 | LinkedQueue | 5 | 0.054 | 0.005 | 0.393 | 0.051 | 0.503 | 152,032 |
+| 5,000 | ArrayQueue | 5 | 0.263 | 0.056 | 23.875 | 0.126 | 24.521 | 720,048 |
+| 5,000 | LinkedQueue | 5 | 0.301 | 0.039 | 3.249 | 0.347 | 4.149 | 760,032 |
+| 10,000 | ArrayQueue | 5 | 0.657 | 0.113 | 52.609 | 0.296 | 53.653 | 1,440,048 |
+| 10,000 | LinkedQueue | 5 | 0.607 | 0.096 | 7.761 | 0.611 | 9.356 | 1,520,032 |
+| 50,000 | ArrayQueue | 3 | 3.541 | 0.917 | 383.659 | 1.819 | 390.760 | 7,200,048 |
+| 50,000 | LinkedQueue | 3 | 4.928 | 2.042 | 103.371 | 3.530 | 113.974 | 7,600,032 |
 
 *(Visual chart saved at `reports/performance_graph.png`, generated from `reports/benchmark_results.csv`.)*
 
+> **Memory Note:** `Est. Structural Mem (B)` measures only inline queue/node storage (`sizeof(Queue) + capacity/count × slot/node size`). It **excludes** dynamically allocated `std::string` character buffers and `malloc` heap chunk metadata.
+
 ### Key Engineering Insights
-1. **Pure FIFO (`enqueue` / `dequeue`):** `ArrayQueue` is consistently faster (**1.77× faster enqueue** and **2.26× faster dequeue** at `N = 50,000`) due to contiguous memory, strong CPU cache locality, and avoiding `N` separate `new`/`delete` heap allocator calls.
-2. **Traversal:** At `N = 50,000`, `ArrayQueue` scans in **0.584 ms** vs. `LinkedQueue` **0.758 ms** because linear memory access outperforms pointer chasing.
-3. **Mid-Queue Cancellation:** `LinkedQueue` is dramatically faster (**4.39× faster** at `N = 50,000`: `66.666 ms` vs. `292.609 ms`). While both structures spend $O(n)$ searching for the target ID, `LinkedQueue` deletes it in **$O(1)$ pointer relinking**, whereas `ArrayQueue` must shift up to $n$ `Order` structs (112 bytes each, containing two `std::string` fields) backward through the circular buffer.
-4. **Memory Usage:** `ArrayQueue` uses **~7.1% less structural memory** at `N = 50,000` (5.60 MB vs. 6.00 MB) because it has no per-node `next` pointer (8 bytes on 64-bit Linux). Actual allocator overhead is even higher for `LinkedQueue` due to per-allocation `malloc` chunk metadata.
+1. **Pure FIFO (`enqueue` / `dequeue`):** At `N = 50,000`, `ArrayQueue` is **1.39× faster for enqueue** (`3.541 ms` vs. `4.928 ms`) and **1.94× faster for dequeue** (`1.819 ms` vs. `3.530 ms`) due to contiguous memory, CPU cache locality, and avoiding `N` separate `new`/`delete` heap allocator calls.
+2. **Traversal:** At `N = 50,000`, `ArrayQueue` scans in **0.917 ms** vs. `LinkedQueue` **2.042 ms** (**2.23× faster**) because linear memory access outperforms pointer chasing.
+3. **Mid-Queue Cancellation:** `LinkedQueue` is dramatically faster (**3.71× faster** at `N = 50,000`: `103.371 ms` vs. `383.659 ms`). Both spend $O(n)$ searching for the ID, but `LinkedQueue` unlinks in **$O(1)$ pointer update**, whereas `ArrayQueue` shifts up to $n$ `Order` structs (144 bytes each after widening scheduling fields to `long long`) backward through the circular buffer.
+4. **Estimated Structural Memory:** `ArrayQueue` uses **~5.3% less** inline structural memory at `N = 50,000` (7.20 MB vs. 7.60 MB) because it avoids the 8-byte `next` pointer per node. Actual heap overhead is even higher for `LinkedQueue` due to per-node allocator metadata.
 
 ---
 

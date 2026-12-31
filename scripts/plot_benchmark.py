@@ -23,7 +23,7 @@ def load_results(csv_path: Path):
                 "cancel_search_ms": float(row["cancel_search_ms"]),
                 "dequeue_ms": float(row["dequeue_ms"]),
                 "total_ms": float(row["total_ms"]),
-                "memory_kb": float(row["memory_bytes"]) / 1024.0,
+                "memory_kb": float(row["estimated_structural_memory_bytes"]) / 1024.0,
             }
     sizes.sort()
     return sizes, data
@@ -50,7 +50,7 @@ def main():
         (axes[0, 0], "total_ms", "Total Execution Time", "Time (ms)"),
         (axes[0, 1], "enqueue_ms", "Enqueue Time", "Time (ms)"),
         (axes[1, 0], "cancel_search_ms", "Search & Cancel Time (<=200 ops)", "Time (ms)"),
-        (axes[1, 1], "memory_kb", "Structural Memory Usage", "Memory (KB)"),
+        (axes[1, 1], "memory_kb", "Est. Structural Memory (excl. string heap)", "Memory (KB)"),
     ]
 
     for ax, key, title, ylabel in panels:
@@ -70,7 +70,7 @@ def main():
     fig.text(
         0.5,
         0.005,
-        "Measured with std::chrono::steady_clock on compiled C++17 (-O2) binary.",
+        "Median of repeated trials after warm-up (std::chrono::steady_clock, C++17 -O2).",
         ha="center",
         fontsize=8,
         color="#555555",

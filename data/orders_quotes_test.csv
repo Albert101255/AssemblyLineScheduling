@@ -1,0 +1,4 @@
+order_id,product_name,quantity,arrival_time,processing_time_per_unit,deadline
+Q-001,"Sensor ""Pro"", Rev 2",5,08:00,2,08:30
+Q-002,"Unmatched Quote PCB,5,08:10,2,08:40
+Q-003,"Trailing"junk,5,08:20,2,08:50

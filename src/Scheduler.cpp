@@ -1,11 +1,18 @@
 #include "Scheduler.h"
 #include <algorithm>
 #include <iomanip>
+#include <limits>
 
 namespace assembly {
 
 Scheduler::Scheduler(std::unique_ptr<IOrderQueue> queue)
     : pendingQueue_(std::move(queue)) {}
+
+long long Scheduler::stationAvailableAt() const {
+    long long prevCompletion = hasCompletedOrder_ ? lastCompletionTime_ : 0LL;
+    // Never schedule earlier than the current simulation clock.
+    return std::max(currentTime_, prevCompletion);
+}
 
 bool Scheduler::registerOrder(const Order& order, std::string& errorMessage,
                               bool enforceChronologicalArrival) {
@@ -29,7 +36,12 @@ bool Scheduler::registerOrder(const Order& order, std::string& errorMessage,
     }
 
     Order toInsert = order;
-    toInsert.processingDuration = toInsert.calculateDuration();
+    long long dur = 0;
+    if (!toInsert.calculateDurationSafe(dur)) {
+        errorMessage = "Processing duration overflows 64-bit integer range.";
+        return false;
+    }
+    toInsert.processingDuration = dur;
     toInsert.status = OrderStatus::PENDING;
     toInsert.deadlineStatus = DeadlineStatus::UNSCHEDULED;
 
@@ -83,14 +95,29 @@ ProcessResult Scheduler::processNextOrder(bool allowClockAdvance) {
         return result;
     }
 
+    long long dur = 0;
+    if (!next.calculateDurationSafe(dur)) {
+        result.success = false;
+        result.message = "Cannot process order '" + next.orderId + "': processing duration overflow.";
+        return result;
+    }
+
+    long long stationFreeAt = stationAvailableAt();
+    long long startTime = std::max(next.arrivalTime, stationFreeAt);
+    constexpr long long kMax = std::numeric_limits<long long>::max();
+    if (startTime > kMax - dur) {
+        result.success = false;
+        result.message = "Cannot process order '" + next.orderId + "': completion time overflow.";
+        return result;
+    }
+
     // Remove from pending queue (FIFO dequeue)
     pendingQueue_->dequeue(next);
 
-    // Core FCFS scheduling calculations
-    int stationFreeAt = hasCompletedOrder_ ? lastCompletionTime_ : 0;
-    next.processingDuration = next.calculateDuration();
-    next.startTime = std::max(next.arrivalTime, stationFreeAt);
-    next.completionTime = next.startTime + next.processingDuration;
+    // Core FCFS scheduling calculations (64-bit safe)
+    next.processingDuration = dur;
+    next.startTime = startTime;
+    next.completionTime = startTime + dur;
     next.waitingTime = next.startTime - next.arrivalTime;
     next.turnaroundTime = next.completionTime - next.arrivalTime;
     next.deadlineStatus = (next.completionTime <= next.deadline)
@@ -123,13 +150,85 @@ int Scheduler::processAllOrders() {
     return count;
 }
 
+std::vector<Order> Scheduler::estimatePendingSchedule() const {
+    std::vector<Order> projected;
+    projected.reserve(pendingQueue_->size());
+
+    long long simFreeAt = stationAvailableAt();
+    constexpr long long kMax = std::numeric_limits<long long>::max();
+
+    pendingQueue_->traverse([&](const Order& o) {
+        Order est = o;
+        long long dur = 0;
+        if (!est.calculateDurationSafe(dur)) {
+            return;
+        }
+        long long start = std::max(est.arrivalTime, simFreeAt);
+        if (start > kMax - dur) {
+            return;
+        }
+        est.processingDuration = dur;
+        est.startTime = start;
+        est.completionTime = start + dur;
+        est.waitingTime = est.startTime - est.arrivalTime;
+        est.turnaroundTime = est.completionTime - est.arrivalTime;
+        est.deadlineStatus = (est.completionTime <= est.deadline)
+                                 ? DeadlineStatus::ON_TIME
+                                 : DeadlineStatus::DELAYED;
+        simFreeAt = est.completionTime;
+        projected.push_back(est);
+    });
+
+    return projected;
+}
+
+void Scheduler::displayEstimatedSchedule(std::ostream& os) const {
+    std::vector<Order> projected = estimatePendingSchedule();
+    if (projected.empty()) {
+        os << "No pending orders to estimate.\n";
+        return;
+    }
+
+    os << "\nEstimated Pending Schedule (" << projected.size()
+       << " pending orders, starting from clock " << Order::formatTimeHHMM(stationAvailableAt())
+       << "):\n";
+    os << std::left
+       << std::setw(10) << "Order ID"
+       << std::setw(22) << "Product"
+       << std::setw(6)  << "Qty"
+       << std::setw(9)  << "Arrival"
+       << std::setw(11) << "Est.Start"
+       << std::setw(9)  << "Dur(min)"
+       << std::setw(11) << "Est.Comp"
+       << std::setw(9)  << "Est.Wait"
+       << std::setw(10) << "Deadline"
+       << std::setw(10) << "Est.Status"
+       << "\n";
+    os << std::string(107, '-') << "\n";
+
+    for (const Order& o : projected) {
+        os << std::left
+           << std::setw(10) << o.orderId
+           << std::setw(22) << o.productName.substr(0, 20)
+           << std::setw(6)  << o.quantity
+           << std::setw(9)  << Order::formatTimeHHMM(o.arrivalTime)
+           << std::setw(11) << Order::formatTimeHHMM(o.startTime)
+           << std::setw(9)  << o.processingDuration
+           << std::setw(11) << Order::formatTimeHHMM(o.completionTime)
+           << std::setw(9)  << o.waitingTime
+           << std::setw(10) << Order::formatTimeHHMM(o.deadline)
+           << std::setw(10) << Order::deadlineStatusToString(o.deadlineStatus)
+           << "\n";
+    }
+}
+
 void Scheduler::displayCompletionSchedule(std::ostream& os) const {
     if (completedOrders_.empty()) {
         os << "No completed orders yet.\n";
         return;
     }
 
-    os << "\nCompletion Schedule (" << completedOrders_.size() << " orders):\n";
+    os << "\nCompletion Schedule (" << completedOrders_.size() << " completed orders):\n";
     os << std::left
        << std::setw(10) << "Order ID"
        << std::setw(22) << "Product"
@@ -169,14 +268,12 @@ const std::vector<Order>& Scheduler::cancelledOrders() const {
 }
 
 bool Scheduler::cancelOrder(const std::string& orderId, std::string& message) {
-    // Check if already completed
     for (const Order& o : completedOrders_) {
         if (o.orderId == orderId) {
             message = "Cannot cancel order '" + orderId + "': order is already COMPLETED.";
             return false;
         }
     }
-    // Check if already cancelled
     for (const Order& o : cancelledOrders_) {
         if (o.orderId == orderId) {
             message = "Order '" + orderId + "' is already CANCELLED.";
@@ -209,7 +306,7 @@ SchedulingStats Scheduler::computeStatistics() const {
 
     long long totalWait = 0;
     long long totalTurnaround = 0;
-    int busy = 0;
+    long long busy = 0;
 
     for (const Order& o : completedOrders_) {
         busy += o.processingDuration;
@@ -223,11 +320,10 @@ SchedulingStats Scheduler::computeStatistics() const {
     }
 
     s.totalBusyTime = busy;
-    // Observation window: from first completed order's arrival to last completed order's completion
     s.observationStart = completedOrders_.front().arrivalTime;
     s.observationEnd = completedOrders_.back().completionTime;
     s.observationWindow = s.observationEnd - s.observationStart;
-    s.totalIdleTime = (s.observationWindow > busy) ? (s.observationWindow - busy) : 0;
+    s.totalIdleTime = (s.observationWindow > busy) ? (s.observationWindow - busy) : 0LL;
 
     s.avgWaitingTime = static_cast<double>(totalWait) / static_cast<double>(s.totalCompleted);
     s.avgTurnaroundTime = static_cast<double>(totalTurnaround) / static_cast<double>(s.totalCompleted);
@@ -240,36 +336,37 @@ SchedulingStats Scheduler::computeStatistics() const {
 void Scheduler::displayStatistics(std::ostream& os) const {
     SchedulingStats s = computeStatistics();
     os << "\n========== Scheduling Statistics ==========\n";
-    os << "Active Queue          : " << pendingQueue_->implementationName() << "\n";
-    os << "Simulation Clock      : " << Order::formatTimeHHMM(currentTime_) << "\n";
-    os << "Total Registered      : " << s.totalRegistered << "\n";
-    os << "Total Completed       : " << s.totalCompleted << "\n";
-    os << "Total Pending         : " << s.totalPending << "\n";
-    os << "Total Cancelled       : " << s.totalCancelled << "\n";
-    os << "Total Processing Time : " << s.totalBusyTime << " min\n";
+    os << "Active Queue               : " << pendingQueue_->implementationName() << "\n";
+    os << "Simulation Clock           : " << Order::formatTimeHHMM(currentTime_) << "\n";
+    os << "Total Registered           : " << s.totalRegistered << "\n";
+    os << "Total Completed            : " << s.totalCompleted << "\n";
+    os << "Total Pending              : " << s.totalPending << "\n";
+    os << "Total Cancelled            : " << s.totalCancelled << "\n";
+    os << "Total Processing Time      : " << s.totalBusyTime << " min\n";
     os << std::fixed << std::setprecision(2);
-    os << "Average Waiting Time  : " << s.avgWaitingTime << " min\n";
-    os << "Average Turnaround    : " << s.avgTurnaroundTime << " min\n";
-    os << "On-Time Orders        : " << s.onTimeOrders << "\n";
-    os << "Delayed Orders        : " << s.delayedOrders << "\n";
+    os << "Average Waiting Time       : " << s.avgWaitingTime << " min\n";
+    os << "Average Turnaround         : " << s.avgTurnaroundTime << " min\n";
+    os << "On-Time Orders             : " << s.onTimeOrders << "\n";
+    os << "Delayed Orders             : " << s.delayedOrders << "\n";
     if (s.totalCompleted > 0) {
-        os << "Observation Window    : " << Order::formatTimeHHMM(s.observationStart)
+        os << "Observation Window         : " << Order::formatTimeHHMM(s.observationStart)
            << " -> " << Order::formatTimeHHMM(s.observationEnd)
            << " (" << s.observationWindow << " min)\n";
-        os << "Total Idle Time       : " << s.totalIdleTime << " min\n";
-        os << "Workstation Util.     : " << s.utilizationPercent << "%\n";
+        os << "Total Idle Time            : " << s.totalIdleTime << " min\n";
+        os << "Workstation Util.          : " << s.utilizationPercent << "%\n";
     } else {
-        os << "Workstation Util.     : N/A (no completed orders)\n";
+        os << "Workstation Util.          : N/A (no completed orders)\n";
     }
-    os << "Queue Memory Usage    : " << pendingQueue_->memoryUsageBytes() << " bytes\n";
+    os << "Est. Structural Mem (Queue): " << pendingQueue_->memoryUsageBytes()
+       << " bytes (excl. std::string heap & allocator metadata)\n";
     os << "===========================================\n";
 }
 
-int Scheduler::currentTime() const {
+long long Scheduler::currentTime() const {
     return currentTime_;
 }
 
-bool Scheduler::advanceClockTo(int minutesFromShift, std::string& message) {
+bool Scheduler::advanceClockTo(long long minutesFromShift, std::string& message) {
     if (minutesFromShift < currentTime_) {
         message = "Cannot move clock backward (current time: " +
                   Order::formatTimeHHMM(currentTime_) + ").";

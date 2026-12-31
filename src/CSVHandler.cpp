@@ -15,30 +15,78 @@ std::string trim(const std::string& s) {
     return s.substr(start, end - start + 1);
 }
 
-std::vector<std::string> splitCSVLine(const std::string& line) {
-    std::vector<std::string> fields;
+// RFC-4180-style CSV line splitter:
+// - Decodes escaped quotes ("") inside quoted fields into a single literal quote (").
+// - Rejects malformed unmatched quotes or unexpected characters after a closing quote.
+bool splitCSVLine(const std::string& line, std::vector<std::string>& outFields,
+                  std::string& outError) {
+    outFields.clear();
     std::string field;
     bool inQuotes = false;
+    bool fieldWasQuoted = false;
+    bool expectingSeparator = false;
 
-    for (char c : line) {
-        if (c == '"') {
-            inQuotes = !inQuotes;
-        } else if (c == ',' && !inQuotes) {
-            fields.push_back(trim(field));
-            field.clear();
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        char c = line[i];
+
+        if (inQuotes) {
+            if (c == '"') {
+                if (i + 1 < line.size() && line[i + 1] == '"') {
+                    // Escaped double quote ("") -> literal '"'
+                    field.push_back('"');
+                    ++i;
+                } else {
+                    inQuotes = false;
+                    expectingSeparator = true;
+                }
+            } else {
+                field.push_back(c);
+            }
+        } else if (expectingSeparator) {
+            if (c == ',') {
+                outFields.push_back(fieldWasQuoted ? field : trim(field));
+                field.clear();
+                fieldWasQuoted = false;
+                expectingSeparator = false;
+            } else if (c == ' ' || c == '\t' || c == '\r') {
+                // Allow trailing whitespace after closing quote
+            } else {
+                outError = "unexpected character after closing quote";
+                return false;
+            }
         } else {
-            field.push_back(c);
+            if (c == '"') {
+                if (!trim(field).empty()) {
+                    outError = "unexpected quote inside unquoted field";
+                    return false;
+                }
+                field.clear();
+                inQuotes = true;
+                fieldWasQuoted = true;
+            } else if (c == ',') {
+                outFields.push_back(trim(field));
+                field.clear();
+                fieldWasQuoted = false;
+            } else {
+                field.push_back(c);
+            }
         }
     }
-    fields.push_back(trim(field));
-    return fields;
+
+    if (inQuotes) {
+        outError = "unmatched double quote in CSV line";
+        return false;
+    }
+
+    outFields.push_back(fieldWasQuoted ? field : trim(field));
+    return true;
 }
 
-bool parsePositiveInt(const std::string& s, int& outVal) {
+bool parsePositiveLongLong(const std::string& s, long long& outVal) {
     if (s.empty()) return false;
     try {
         std::size_t pos = 0;
-        int val = std::stoi(s, &pos);
+        long long val = std::stoll(s, &pos);
         if (pos != s.size() || val <= 0) return false;
         outVal = val;
         return true;
@@ -80,7 +128,7 @@ CSVImportResult CSVHandler::importOrders(const std::string& filePath,
     if (std::getline(file, line)) {
         ++lineNumber;
         std::string first = trim(line);
-        // If line does not look like a header, process it as data
+        // If line does not look like a header, rewind and process it as data
         if (first.find("order_id") == std::string::npos && !first.empty()) {
             file.clear();
             file.seekg(0);
@@ -98,7 +146,15 @@ CSVImportResult CSVHandler::importOrders(const std::string& filePath,
         }
 
         ++result.totalRows;
-        std::vector<std::string> fields = splitCSVLine(trimmed);
+        std::vector<std::string> fields;
+        std::string parseError;
+        if (!splitCSVLine(trimmed, fields, parseError)) {
+            ++result.invalidRows;
+            result.errors.push_back("Line " + std::to_string(lineNumber) +
+                                    ": malformed CSV (" + parseError + ").");
+            continue;
+        }
+
         if (fields.size() != 6) {
             ++result.invalidRows;
             result.errors.push_back("Line " + std::to_string(lineNumber) +
@@ -111,7 +167,7 @@ CSVImportResult CSVHandler::importOrders(const std::string& filePath,
         o.orderId = fields[0];
         o.productName = fields[1];
 
-        if (!parsePositiveInt(fields[2], o.quantity)) {
+        if (!parsePositiveLongLong(fields[2], o.quantity)) {
             ++result.invalidRows;
             result.errors.push_back("Line " + std::to_string(lineNumber) +
                                     ": invalid quantity '" + fields[2] + "'.");
@@ -121,11 +177,11 @@ CSVImportResult CSVHandler::importOrders(const std::string& filePath,
         if (!Order::parseTimeHHMM(fields[3], o.arrivalTime)) {
             ++result.invalidRows;
             result.errors.push_back("Line " + std::to_string(lineNumber) +
-                                    ": invalid arrival_time '" + fields[3] + "' (expected HH:MM >= 08:00).");
+                                    ": invalid arrival_time '" + fields[3] + "' (expected valid 24h HH:MM >= 08:00).");
             continue;
         }
 
-        if (!parsePositiveInt(fields[4], o.processingTimePerUnit)) {
+        if (!parsePositiveLongLong(fields[4], o.processingTimePerUnit)) {
             ++result.invalidRows;
             result.errors.push_back("Line " + std::to_string(lineNumber) +
                                     ": invalid processing_time_per_unit '" + fields[4] + "'.");
@@ -135,7 +191,7 @@ CSVImportResult CSVHandler::importOrders(const std::string& filePath,
         if (!Order::parseTimeHHMM(fields[5], o.deadline)) {
             ++result.invalidRows;
             result.errors.push_back("Line " + std::to_string(lineNumber) +
-                                    ": invalid deadline '" + fields[5] + "' (expected HH:MM >= 08:00).");
+                                    ": invalid deadline '" + fields[5] + "' (expected valid 24h HH:MM >= 08:00).");
             continue;
         }
 
@@ -212,19 +268,17 @@ bool CSVHandler::generateSampleDataset(const std::string& filePath,
 
     file << "order_id,product_name,quantity,arrival_time,processing_time_per_unit,deadline\n";
 
-    int arrival = 0;
+    long long arrival = 0;
     for (std::size_t i = 0; i < numOrders; ++i) {
         if (i > 0) {
-            // Mix of overlapping arrivals and idle gaps
-            int gapPattern[] = {5, 10, 0, 15, 25, 8, 40, 6};
+            long long gapPattern[] = {5, 10, 0, 15, 25, 8, 40, 6};
             arrival += gapPattern[i % 8];
         }
-        int qty = 5 + static_cast<int>((i * 7) % 20);
-        int procPerUnit = 1 + static_cast<int>(i % 4);
-        int dur = qty * procPerUnit;
-        // Alternate tight and comfortable deadlines
-        int slack = (i % 3 == 1) ? (dur / 2 + 5) : (dur + 25 + static_cast<int>((i % 5) * 10));
-        int deadline = arrival + slack;
+        long long qty = 5 + static_cast<long long>((i * 7) % 20);
+        long long procPerUnit = 1 + static_cast<long long>(i % 4);
+        long long dur = qty * procPerUnit;
+        long long slack = (i % 3 == 1) ? (dur / 2 + 5) : (dur + 25 + static_cast<long long>((i % 5) * 10));
+        long long deadline = arrival + slack;
 
         std::ostringstream id;
         id << "ORD-" << std::setfill('0') << std::setw(3) << (i + 1);

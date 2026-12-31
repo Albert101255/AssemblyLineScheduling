@@ -9,6 +9,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,8 +21,8 @@ namespace {
 int g_passed = 0;
 int g_failed = 0;
 
-Order makeOrder(const std::string& id, const std::string& name, int qty,
-                int arrMin, int procPerUnit, int deadlineMin) {
+Order makeOrder(const std::string& id, const std::string& name, long long qty,
+                long long arrMin, long long procPerUnit, long long deadlineMin) {
     Order o;
     o.orderId = id;
     o.productName = name;
@@ -276,6 +277,39 @@ void runQueueScenarioSuite(const std::string& tag, const QueueFactory& factory) 
         ProcessResult r = s.processNextOrder(false);
         recordResult(tag + "-CLK", "Refuse processing before arrival time", !r.success);
     }
+
+    // Regression: simulation clock advanced beyond pending order's arrival time
+    {
+        Scheduler s(factory(10));
+        std::string err, msg;
+        s.registerOrder(makeOrder("PAST", "P1", 10, 60, 3, 180), err); // Arrives 09:00, dur 30
+        bool advanced = s.advanceClockTo(120, msg);                    // Clock moved to 10:00
+        ProcessResult r = s.processNextOrder(false);
+        bool ok = advanced && r.success &&
+                  r.order.startTime == 120 &&
+                  r.order.completionTime == 150 &&
+                  r.order.waitingTime == 60;
+        recordResult(tag + "-CLK2", "Clock regression: schedules at >= currentTime (10:00->10:30)", ok);
+    }
+
+    // Estimated pending schedule (non-mutating projection)
+    {
+        Scheduler s(factory(10));
+        std::string err;
+        s.registerOrder(makeOrder("EA", "P1", 10, 0, 2, 30), err);  // 0->20
+        s.registerOrder(makeOrder("EB", "P2", 15, 10, 2, 45), err); // 20->50 (DELAYED)
+        s.registerOrder(makeOrder("EC", "P3", 5, 20, 3, 80), err);  // 50->65 (ON TIME)
+        auto est = s.estimatePendingSchedule();
+        bool ok = est.size() == 3 &&
+                  s.pendingCount() == 3 &&
+                  s.completedOrders().empty() &&
+                  est[0].startTime == 0 && est[0].completionTime == 20 &&
+                  est[1].startTime == 20 && est[1].completionTime == 50 &&
+                  est[1].deadlineStatus == DeadlineStatus::DELAYED &&
+                  est[2].startTime == 50 && est[2].completionTime == 65 &&
+                  est[2].deadlineStatus == DeadlineStatus::ON_TIME;
+        recordResult(tag + "-EST", "Estimated pending schedule is accurate & non-mutating", ok);
+    }
 }
 
 void runSpecificStructureTests() {
@@ -308,6 +342,59 @@ void runSpecificStructureTests() {
         while (aq.dequeue(tmp)) ids.push_back(tmp.orderId);
         orderOk = (ids.size() == 3 && ids[0] == "3" && ids[1] == "4" && ids[2] == "5");
         recordResult("TC20", "Circular ArrayQueue wraparound preserves FIFO", wrapped && orderOk);
+    }
+
+    // TC20-CAN: Cancellation after circular-buffer wraparound
+    {
+        ArrayQueue aq(4);
+        Order tmp, cancelled;
+        aq.enqueue(makeOrder("A", "P", 1, 0, 1, 5));
+        aq.enqueue(makeOrder("B", "P", 1, 1, 1, 5));
+        aq.enqueue(makeOrder("C", "P", 1, 2, 1, 5));
+        aq.enqueue(makeOrder("D", "P", 1, 3, 1, 5));
+        aq.dequeue(tmp); // front=1
+        aq.dequeue(tmp); // front=2 (C at 2, D at 3)
+        aq.enqueue(makeOrder("E", "P", 1, 4, 1, 5)); // wraps to slot 0
+        aq.enqueue(makeOrder("F", "P", 1, 5, 1, 5)); // wraps to slot 1
+        // Logical order: [C(2), D(3), E(0), F(1)]. Cancel D (right across wrap boundary).
+        bool cOk = aq.cancelOrder("D", cancelled) && cancelled.orderId == "D";
+        std::vector<std::string> ids;
+        while (aq.dequeue(tmp)) ids.push_back(tmp.orderId);
+        bool orderOk = (ids.size() == 3 && ids[0] == "C" && ids[1] == "E" && ids[2] == "F");
+        recordResult("TC20-CAN", "Cancel after circular wraparound preserves FIFO", cOk && orderOk);
+    }
+
+    // TC-TIME: Strict 24-hour clock validation
+    {
+        long long m = 0;
+        bool bad1 = !Order::parseTimeHHMM("25:30", m);
+        bool bad2 = !Order::parseTimeHHMM("48:00", m);
+        bool bad3 = !Order::parseTimeHHMM("99:00", m);
+        bool bad4 = !Order::parseTimeHHMM("24:00", m);
+        bool bad5 = !Order::parseTimeHHMM("07:59", m);
+        bool bad6 = !Order::parseTimeHHMM("12:60", m);
+        bool good = Order::parseTimeHHMM("23:59", m) && Order::parseTimeHHMM("08:00", m);
+        recordResult("TC-TIME", "Reject invalid 24h clock hours (25:30, 48:00, 99:00, 24:00)",
+                     bad1 && bad2 && bad3 && bad4 && bad5 && bad6 && good);
+    }
+
+    // TC-OVF: Integer overflow detection (no UB)
+    {
+        Order big32 = makeOrder("BIG32", "P", 100000, 0, 50000, 10000000000LL);
+        std::string err;
+        bool ok64 = big32.validate(err) && big32.calculateDuration() == 5000000000LL;
+
+        Order ovf64 = makeOrder("OVF64", "P", std::numeric_limits<long long>::max() / 2, 0, 3, 10);
+        bool rejected = !ovf64.validate(err);
+        recordResult("TC-OVF", "64-bit duration math & overflow rejection", ok64 && rejected);
+    }
+
+    // TC-CSV-Q: Escaped quote decoding ("") and unmatched quote rejection
+    {
+        CSVImportResult q = CSVHandler::importOrders("data/orders_quotes_test.csv");
+        bool ok = q.fileOpened && q.validRows == 1 && q.invalidRows == 2 &&
+                  q.orders[0].productName == "Sensor \"Pro\", Rev 2";
+        recordResult("TC-CSV-Q", "CSV escaped quotes decoded & unmatched quotes rejected", ok);
     }
 
     // TC21: LinkedQueue single-node cancellation

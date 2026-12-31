@@ -14,13 +14,16 @@ using namespace assembly;
 
 namespace {
 
-int readInt(const std::string& prompt) {
+long long readLongLong(const std::string& prompt) {
     while (true) {
         std::cout << prompt;
-        int val = 0;
+        long long val = 0;
         if (std::cin >> val) {
             std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
             return val;
+        }
+        if (std::cin.eof()) {
+            return 0;
         }
         std::cout << "Invalid integer input. Please try again.\n";
         std::cin.clear();
@@ -35,14 +38,17 @@ std::string readLine(const std::string& prompt) {
     return line;
 }
 
-int readTimeHHMM(const std::string& prompt) {
+long long readTimeHHMM(const std::string& prompt) {
     while (true) {
         std::string raw = readLine(prompt);
-        int mins = 0;
+        if (std::cin.eof()) {
+            return 0;
+        }
+        long long mins = 0;
         if (Order::parseTimeHHMM(raw, mins)) {
             return mins;
         }
-        std::cout << "Invalid time '" << raw << "'. Use HH:MM format at or after 08:00.\n";
+        std::cout << "Invalid time '" << raw << "'. Use valid 24h HH:MM format (08:00 to 23:59).\n";
     }
 }
 
@@ -51,9 +57,9 @@ std::unique_ptr<IOrderQueue> chooseQueueImplementation() {
               << "  1. Circular Array Queue (fixed capacity)\n"
               << "  2. Singly Linked-List Queue (dynamic size)\n";
     while (true) {
-        int choice = readInt("Choice (1-2): ");
+        long long choice = readLongLong("Choice (1-2): ");
         if (choice == 1) {
-            int cap = readInt("Enter circular array capacity (default 10): ");
+            long long cap = readLongLong("Enter circular array capacity (default 10): ");
             if (cap <= 0) {
                 std::cout << "Capacity must be positive. Using default 10.\n";
                 cap = 10;
@@ -74,18 +80,19 @@ void printMenu(const Scheduler& scheduler) {
               << "------------------------------------------------------------------\n"
               << "  1. Register New Production Order\n"
               << "  2. View Pending Order Queue\n"
-              << "  3. View Next Eligible Order (Peek/Front)\n"
-              << "  4. Process Next Order (auto-advance clock on idle)\n"
-              << "  5. Process Next Order (strict current clock check)\n"
-              << "  6. Process All Pending Orders\n"
-              << "  7. Cancel a Pending Order by ID\n"
-              << "  8. View Completion Schedule\n"
-              << "  9. View Scheduling Statistics\n"
-              << " 10. Advance Simulation Clock\n"
-              << " 11. Import Orders from CSV\n"
-              << " 12. Export Completion Report to CSV\n"
-              << " 13. Run Performance Benchmark (Array vs Linked)\n"
-              << " 14. Switch Queue Implementation (resets session)\n"
+              << "  3. Peek Front Pending Order (FIFO)\n"
+              << "  4. View Estimated Pending Schedule\n"
+              << "  5. Process Next Order (auto-advance clock on idle)\n"
+              << "  6. Process Next Order (strict current clock check)\n"
+              << "  7. Process All Pending Orders\n"
+              << "  8. Cancel a Pending Order by ID\n"
+              << "  9. View Completion Schedule (Processed Orders)\n"
+              << " 10. View Scheduling Statistics\n"
+              << " 11. Advance Simulation Clock\n"
+              << " 12. Import Orders from CSV\n"
+              << " 13. Export Completion Report to CSV\n"
+              << " 14. Run Performance Benchmark (Array vs Linked)\n"
+              << " 15. Switch Queue Implementation (resets session)\n"
               << "  0. Exit\n"
               << "==================================================================\n";
 }
@@ -116,17 +123,17 @@ int main(int argc, char* argv[]) {
     bool running = true;
     while (running) {
         printMenu(scheduler);
-        int choice = readInt("Select an option: ");
+        long long choice = readLongLong("Select an option: ");
 
         switch (choice) {
             case 1: {
                 Order o;
                 o.orderId = readLine("Order ID (e.g., ORD-101): ");
                 o.productName = readLine("Product Name: ");
-                o.quantity = readInt("Quantity (units): ");
-                o.arrivalTime = readTimeHHMM("Arrival Time (HH:MM >= 08:00): ");
-                o.processingTimePerUnit = readInt("Processing Time per Unit (minutes): ");
-                o.deadline = readTimeHHMM("Deadline (HH:MM >= Arrival): ");
+                o.quantity = readLongLong("Quantity (units): ");
+                o.arrivalTime = readTimeHHMM("Arrival Time (HH:MM, 08:00-23:59): ");
+                o.processingTimePerUnit = readLongLong("Processing Time per Unit (minutes): ");
+                o.deadline = readTimeHHMM("Deadline (HH:MM >= Arrival, max 23:59): ");
 
                 std::string err;
                 if (scheduler.registerOrder(o, err, true)) {
@@ -143,53 +150,61 @@ int main(int argc, char* argv[]) {
             case 3: {
                 Order next;
                 if (scheduler.peekNextOrder(next)) {
-                    std::cout << "Next Order -> ID: " << next.orderId
+                    std::string eligibility = (scheduler.currentTime() >= next.arrivalTime)
+                                                  ? "ELIGIBLE NOW"
+                                                  : "WAITING (arrives at " +
+                                                        Order::formatTimeHHMM(next.arrivalTime) + ")";
+                    std::cout << "Front Pending Order -> ID: " << next.orderId
                               << " | Product: " << next.productName
                               << " | Qty: " << next.quantity
                               << " | Arrival: " << Order::formatTimeHHMM(next.arrivalTime)
                               << " | Duration: " << next.calculateDuration() << " min"
-                              << " | Deadline: " << Order::formatTimeHHMM(next.deadline) << "\n";
+                              << " | Deadline: " << Order::formatTimeHHMM(next.deadline)
+                              << " | [" << eligibility << "]\n";
                 } else {
                     std::cout << "Pending queue is empty.\n";
                 }
                 break;
             }
-            case 4: {
+            case 4:
+                scheduler.displayEstimatedSchedule(std::cout);
+                break;
+            case 5: {
                 ProcessResult res = scheduler.processNextOrder(true);
                 std::cout << res.message << "\n";
                 break;
             }
-            case 5: {
+            case 6: {
                 ProcessResult res = scheduler.processNextOrder(false);
                 std::cout << res.message << "\n";
                 break;
             }
-            case 6: {
+            case 7: {
                 int processed = scheduler.processAllOrders();
                 std::cout << "Processed " << processed << " order(s).\n";
                 break;
             }
-            case 7: {
+            case 8: {
                 std::string id = readLine("Enter Order ID to cancel: ");
                 std::string msg;
                 scheduler.cancelOrder(id, msg);
                 std::cout << msg << "\n";
                 break;
             }
-            case 8:
+            case 9:
                 scheduler.displayCompletionSchedule(std::cout);
                 break;
-            case 9:
+            case 10:
                 scheduler.displayStatistics(std::cout);
                 break;
-            case 10: {
-                int t = readTimeHHMM("Enter new simulation time (HH:MM >= current): ");
+            case 11: {
+                long long t = readTimeHHMM("Enter new simulation time (HH:MM >= current): ");
                 std::string msg;
                 scheduler.advanceClockTo(t, msg);
                 std::cout << msg << "\n";
                 break;
             }
-            case 11: {
+            case 12: {
                 std::string path = readLine("CSV file path (blank for data/orders.csv): ");
                 if (path.empty()) path = "data/orders.csv";
                 CSVImportResult imp = CSVHandler::importOrders(path);
@@ -216,7 +231,7 @@ int main(int argc, char* argv[]) {
                 }
                 break;
             }
-            case 12: {
+            case 13: {
                 std::string path = readLine("Output CSV path (blank for reports/completion_report.csv): ");
                 if (path.empty()) path = "reports/completion_report.csv";
                 std::string err;
@@ -227,8 +242,8 @@ int main(int argc, char* argv[]) {
                 }
                 break;
             }
-            case 13: {
-                std::cout << "Running benchmark suite (1000, 5000, 10000, 50000 orders)...\n";
+            case 14: {
+                std::cout << "Running benchmark suite with warm-up & median trials...\n";
                 auto results = Benchmark::runSuite({1000, 5000, 10000, 50000});
                 Benchmark::printReport(results, std::cout);
                 std::string err;
@@ -239,7 +254,7 @@ int main(int argc, char* argv[]) {
                 }
                 break;
             }
-            case 14:
+            case 15:
                 scheduler.reset(chooseQueueImplementation());
                 std::cout << "Session reset with " << scheduler.queueTypeName() << ".\n";
                 break;
@@ -248,7 +263,7 @@ int main(int argc, char* argv[]) {
                 std::cout << "Exiting Assembly Line Job Scheduling. Goodbye!\n";
                 break;
             default:
-                std::cout << "Invalid option. Please choose between 0 and 14.\n";
+                std::cout << "Invalid option. Please choose between 0 and 15.\n";
                 break;
         }
     }
