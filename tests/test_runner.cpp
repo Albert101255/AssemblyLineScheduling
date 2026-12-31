@@ -258,8 +258,9 @@ void runQueueScenarioSuite(const std::string& tag, const QueueFactory& factory) 
         std::string err;
         bool allAdded = true;
         for (std::size_t i = 0; i < N; ++i) {
+            long long arr = static_cast<long long>(i / 6); // 0..833 (within 08:00-23:59)
             Order o = makeOrder("STR-" + std::to_string(i), "PCB", 2,
-                                static_cast<int>(i), 1, static_cast<int>(i + 10));
+                                arr, 1, arr + 10);
             if (!s.registerOrder(o, err)) {
                 allAdded = false;
                 break;
@@ -364,7 +365,7 @@ void runSpecificStructureTests() {
         recordResult("TC20-CAN", "Cancel after circular wraparound preserves FIFO", cOk && orderOk);
     }
 
-    // TC-TIME: Strict 24-hour clock validation
+    // TC-TIME: Strict 24-hour clock validation + day rollover formatting + API upper bound
     {
         long long m = 0;
         bool bad1 = !Order::parseTimeHHMM("25:30", m);
@@ -374,13 +375,22 @@ void runSpecificStructureTests() {
         bool bad5 = !Order::parseTimeHHMM("07:59", m);
         bool bad6 = !Order::parseTimeHHMM("12:60", m);
         bool good = Order::parseTimeHHMM("23:59", m) && Order::parseTimeHHMM("08:00", m);
-        recordResult("TC-TIME", "Reject invalid 24h clock hours (25:30, 48:00, 99:00, 24:00)",
-                     bad1 && bad2 && bad3 && bad4 && bad5 && bad6 && good);
+
+        std::string err;
+        Order apiBad = makeOrder("API-HI", "P", 1, MAX_MINUTES_FROM_SHIFT + 1, 1, MAX_MINUTES_FROM_SHIFT + 10);
+        bool apiRejected = !apiBad.validate(err);
+
+        // 08:00 + 1050 min = 25:30 -> must display "01:30 (+1 day)"
+        bool rolloverOk = (Order::formatTimeHHMM(1050) == "01:30 (+1 day)") &&
+                          (Order::formatTimeHHMM(2490) == "01:30 (+2 days)");
+
+        recordResult("TC-TIME", "24h validation, API upper bound & midnight rollover formatting",
+                     bad1 && bad2 && bad3 && bad4 && bad5 && bad6 && good && apiRejected && rolloverOk);
     }
 
     // TC-OVF: Integer overflow detection (no UB)
     {
-        Order big32 = makeOrder("BIG32", "P", 100000, 0, 50000, 10000000000LL);
+        Order big32 = makeOrder("BIG32", "P", 100000, 0, 50000, 900);
         std::string err;
         bool ok64 = big32.validate(err) && big32.calculateDuration() == 5000000000LL;
 

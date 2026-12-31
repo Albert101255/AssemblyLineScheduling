@@ -60,12 +60,14 @@ AssemblyLineScheduling/
 
 ## 7. Scheduling Formulas
 - $\text{Processing Duration} = \text{Quantity} \times \text{Processing Time per Unit}$
-- $\text{Start Time} = \max(\text{Arrival Time},\ \text{Previous Order Completion Time})$
+- $\text{Start Time} = \max(\text{Arrival Time},\ \text{CurrentTime},\ \text{Previous Order Completion Time})$
 - $\text{Completion Time} = \text{Start Time} + \text{Processing Duration}$
 - $\text{Waiting Time} = \text{Start Time} - \text{Arrival Time}$
 - $\text{Turnaround Time} = \text{Completion Time} - \text{Arrival Time}$
 - $\text{Deadline Status} = \text{ON TIME}$ if $\text{Completion} \le \text{Deadline}$, else $\text{DELAYED}$
 - $\text{Workstation Utilization} = \frac{\text{Total Busy Time}}{\text{Last Completion} - \text{First Arrival}} \times 100\%$
+
+> **Time Model:** Order arrivals and deadlines are bounded to one shift day (`08:00–23:59`, validated in both `parseTimeHHMM()` and `Order::validate()`). Completion times extending past midnight display with explicit day rollover (e.g., `01:30 (+1 day)`).
 
 ## 8. Compilation Instructions
 Requires `g++` supporting C++17 and GNU `make` on Ubuntu Linux:

@@ -106,7 +106,7 @@ CANCEL(orderId):
 ### FCFS Scheduling Equations & Manual Verification
 For an order arriving at `A`, quantity `Q`, per-unit time `P`, deadline `D`, and station availability `S_prev`:
 - `Duration = Q × P`
-- `Start = max(A, S_prev)`
+- `Start = max(Arrival, CurrentTime, PreviousCompletion)`
 - `Completion = Start + Duration`
 - `Waiting = Start − A`
 - `Turnaround = Completion − A`

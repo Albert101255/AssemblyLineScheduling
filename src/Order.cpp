@@ -80,13 +80,21 @@ std::string Order::formatTimeHHMM(long long minutesFromShift) {
     if (minutesFromShift < 0) {
         return "--:--";
     }
+    constexpr long long kMinutesPerDay = 24LL * 60LL;
     long long total = SHIFT_START_MINUTES + minutesFromShift;
-    long long hours = total / 60;
-    long long mins = total % 60;
+    long long dayOffset = total / kMinutesPerDay;
+    long long timeOfDay = total % kMinutesPerDay;
+    long long hours = timeOfDay / 60;
+    long long mins = timeOfDay % 60;
 
     std::ostringstream oss;
     oss << std::setfill('0') << std::setw(2) << hours
         << ':' << std::setfill('0') << std::setw(2) << mins;
+    if (dayOffset == 1) {
+        oss << " (+1 day)";
+    } else if (dayOffset > 1) {
+        oss << " (+" << dayOffset << " days)";
+    }
     return oss.str();
 }
 
@@ -130,12 +138,12 @@ bool Order::validate(std::string& errorMessage) const {
         errorMessage = "Processing duration overflows 64-bit integer range.";
         return false;
     }
-    if (arrivalTime < 0) {
-        errorMessage = "Arrival time cannot be earlier than shift start (08:00).";
+    if (arrivalTime < 0 || arrivalTime > MAX_MINUTES_FROM_SHIFT) {
+        errorMessage = "Arrival time must be within shift day (08:00 to 23:59).";
         return false;
     }
-    if (deadline < 0) {
-        errorMessage = "Deadline cannot be earlier than shift start (08:00).";
+    if (deadline < 0 || deadline > MAX_MINUTES_FROM_SHIFT) {
+        errorMessage = "Deadline must be within shift day (08:00 to 23:59).";
         return false;
     }
     if (deadline < arrivalTime) {

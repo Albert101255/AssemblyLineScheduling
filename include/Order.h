@@ -7,6 +7,7 @@ namespace assembly {
 
 constexpr int SHIFT_START_HOUR = 8;
 constexpr int SHIFT_START_MINUTES = SHIFT_START_HOUR * 60; // 08:00 = 480 min from midnight
+constexpr long long MAX_MINUTES_FROM_SHIFT = (23 * 60 + 59) - SHIFT_START_MINUTES; // 23:59 = 959 min
 
 enum class OrderStatus {
     PENDING,
