@@ -26,7 +26,7 @@ PCB production orders arrive sequentially at an assembly workstation. Each order
 7. Calculate scheduling statistics including workstation utilization (`Total Busy Time / Observation Window × 100%`).
 
 ## 5. Data Structures Used
-- **Circular Array Queue (`ArrayQueue`)**: Contiguous heap-allocated buffer `Order* buffer_` with `front_`, `rear_`, `count_`, and modulo wraparound `(idx + 1) % capacity_`. Fixed configurable capacity (default `10` in CLI).
+- **Circular Array Queue (`ArrayQueue`)**: Contiguous heap-allocated buffer `Order* buffer_` with `front_`, `rear_`, `count_`, and modulo wraparound `(idx + 1) % capacity_`. Fixed configurable capacity (default `100` in CLI).
 - **Singly Linked-List Queue (`LinkedQueue`)**: Dynamically allocated `Node { Order data; Node* next; }` with `front_` and `rear_` pointers and RAII destructor freeing all nodes.
 - **Supporting STL containers** (for scheduling history & ID tracking only, not the queue itself): `std::vector<Order>` for completed/cancelled logs and `std::unordered_set<std::string>` for $O(1)$ average duplicate-ID checks.
 

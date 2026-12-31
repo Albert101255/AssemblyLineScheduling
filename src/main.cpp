@@ -5,6 +5,7 @@
 #include "Order.h"
 #include "Scheduler.h"
 
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -14,20 +15,19 @@ using namespace assembly;
 
 namespace {
 
-long long readLongLong(const std::string& prompt) {
+long long readLongLong(const std::string& prompt, long long blankDefault = -1) {
     while (true) {
         std::cout << prompt;
-        long long val = 0;
-        if (std::cin >> val) {
-            std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-            return val;
-        }
-        if (std::cin.eof()) {
-            return 0;
+        std::string line;
+        if (!std::getline(std::cin, line)) std::exit(0); // input closed
+        if (line.empty() && blankDefault >= 0) return blankDefault;
+        try {
+            std::size_t pos = 0;
+            long long val = std::stoll(line, &pos);
+            if (pos == line.size()) return val;
+        } catch (...) {
         }
         std::cout << "Invalid integer input. Please try again.\n";
-        std::cin.clear();
-        std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
     }
 }
 
@@ -59,10 +59,10 @@ std::unique_ptr<IOrderQueue> chooseQueueImplementation() {
     while (true) {
         long long choice = readLongLong("Choice (1-2): ");
         if (choice == 1) {
-            long long cap = readLongLong("Enter circular array capacity (default 10): ");
+            long long cap = readLongLong("Enter circular array capacity (default 100): ", 100);
             if (cap <= 0) {
-                std::cout << "Capacity must be positive. Using default 10.\n";
-                cap = 10;
+                std::cout << "Capacity must be positive. Using default 100.\n";
+                cap = 100;
             }
             return std::make_unique<ArrayQueue>(static_cast<std::size_t>(cap));
         } else if (choice == 2) {

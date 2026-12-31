@@ -12,7 +12,7 @@ namespace assembly {
 // overflow/underflow protection, and order-preserving cancellation.
 class ArrayQueue : public IOrderQueue {
 public:
-    static constexpr std::size_t DEFAULT_CAPACITY = 10;
+    static constexpr std::size_t DEFAULT_CAPACITY = 100;
 
     explicit ArrayQueue(std::size_t capacity = DEFAULT_CAPACITY);
     ~ArrayQueue() override;
