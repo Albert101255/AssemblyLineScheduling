@@ -28,11 +28,6 @@ public:
     static bool exportCompletionReport(const std::string& filePath,
                                        const std::vector<Order>& completedOrders,
                                        std::string& errorMessage);
-
-    // Generates a realistic synthetic PCB orders CSV dataset.
-    static bool generateSampleDataset(const std::string& filePath,
-                                      std::size_t numOrders,
-                                      std::string& errorMessage);
 };
 
 } // namespace assembly
