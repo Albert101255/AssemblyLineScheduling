@@ -155,7 +155,8 @@ Full test log is recorded in `tests/test_cases.md`.
 | 50,000 | ArrayQueue | 3 | 3.541 | 0.917 | 383.659 | 1.819 | 390.760 | 7,200,048 |
 | 50,000 | LinkedQueue | 3 | 4.928 | 2.042 | 103.371 | 3.530 | 113.974 | 7,600,032 |
 
-*(Visual chart saved at `reports/performance_graph.png`, generated from `reports/benchmark_results.csv`.)*
+![ArrayQueue vs LinkedQueue Performance Benchmark](performance_graph.png)
+*Figure 1: Empirical performance comparison of `ArrayQueue` vs. `LinkedQueue` generated from `reports/benchmark_results.csv` (1 warm-up + median of repeated trials).*
 
 > **Memory Note:** `Est. Structural Mem (B)` measures only inline queue/node storage (`sizeof(Queue) + capacity/count × slot/node size`). It **excludes** dynamically allocated `std::string` character buffers and `malloc` heap chunk metadata.
 
