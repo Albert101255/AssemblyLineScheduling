@@ -1,0 +1,7 @@
+order_id,product_name,quantity,arrival_time,processing_time_per_unit,deadline
+BAD-001,Broken Qty PCB,-5,08:00,2,09:00
+BAD-002,Missing Field PCB,10,08:10,2
+BAD-003,Bad Time PCB,10,07:30,2,09:00
+BAD-004,Zero Proc PCB,10,08:20,0,09:00
+BAD-005,Deadline Before Arrival,10,09:00,2,08:45
+GOOD-001,Valid Recovery PCB,5,08:30,2,09:00

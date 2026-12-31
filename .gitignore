@@ -1,0 +1,14 @@
+# Compiled binaries and object files
+assembly_scheduler
+test_runner
+test_runner_san
+test_runner_ubsan
+*.o
+*.out
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Temporary export files
+reports/test_export.csv
