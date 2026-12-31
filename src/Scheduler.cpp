@@ -304,8 +304,8 @@ SchedulingStats Scheduler::computeStatistics() const {
         return s;
     }
 
-    long long totalWait = 0;
-    long long totalTurnaround = 0;
+    long double totalWait = 0;
+    long double totalTurnaround = 0;
     long long busy = 0;
 
     for (const Order& o : completedOrders_) {
@@ -325,8 +325,8 @@ SchedulingStats Scheduler::computeStatistics() const {
     s.observationWindow = s.observationEnd - s.observationStart;
     s.totalIdleTime = (s.observationWindow > busy) ? (s.observationWindow - busy) : 0LL;
 
-    s.avgWaitingTime = static_cast<double>(totalWait) / static_cast<double>(s.totalCompleted);
-    s.avgTurnaroundTime = static_cast<double>(totalTurnaround) / static_cast<double>(s.totalCompleted);
+    s.avgWaitingTime = static_cast<double>(totalWait / s.totalCompleted);
+    s.avgTurnaroundTime = static_cast<double>(totalTurnaround / s.totalCompleted);
     if (s.observationWindow > 0) {
         s.utilizationPercent = (static_cast<double>(busy) / static_cast<double>(s.observationWindow)) * 100.0;
     }

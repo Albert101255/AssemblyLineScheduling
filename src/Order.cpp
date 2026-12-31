@@ -81,9 +81,10 @@ std::string Order::formatTimeHHMM(long long minutesFromShift) {
         return "--:--";
     }
     constexpr long long kMinutesPerDay = 24LL * 60LL;
-    long long total = SHIFT_START_MINUTES + minutesFromShift;
-    long long dayOffset = total / kMinutesPerDay;
-    long long timeOfDay = total % kMinutesPerDay;
+    long long dayOffset = minutesFromShift / kMinutesPerDay;
+    long long timeOfDay = minutesFromShift % kMinutesPerDay + SHIFT_START_MINUTES;
+    dayOffset += timeOfDay / kMinutesPerDay;
+    timeOfDay %= kMinutesPerDay;
     long long hours = timeOfDay / 60;
     long long mins = timeOfDay % 60;
 
