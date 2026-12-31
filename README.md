@@ -1,5 +1,9 @@
 # Q5 – Assembly Line Job Scheduling (PCB Manufacturing)
 
+- **Student Name:** Abraham Albert R
+- **Register Number:** 310625104601
+- **Section:** C
+
 A modular, industry-oriented **C++17** Data Structures project simulating a single sequential PCB (Printed Circuit Board) assembly workstation using **First Come, First Served (FCFS)** scheduling. The project implements and benchmarks two custom FIFO queues from scratch—without using `std::queue`—to compare their correctness, memory footprint, and runtime performance.
 
 ---

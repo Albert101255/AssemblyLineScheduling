@@ -1,5 +1,8 @@
 # Technical Report: Q5 – Assembly Line Job Scheduling (PCB Manufacturing)
 
+**Student Name:** Abraham Albert R  
+**Register Number:** 310625104601  
+**Section:** C  
 **Course Assignment:** Data Structures (C++17)  
 **Domain:** Electronics Manufacturing — Sequential PCB Production Workstation  
 **Primary Implementations:** Circular Array Queue (`ArrayQueue`) vs. Singly Linked-List Queue (`LinkedQueue`)
